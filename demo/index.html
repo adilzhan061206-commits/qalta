@@ -861,6 +861,11 @@ body.dragging .drop-dock .drop-ok{transform:scale(1.07)}
 .place .mid b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600}
 .catrow[data-act]{cursor:pointer;border-radius:10px}
 .catrow[data-act]:active{background:var(--surface-2)}
+
+.ks-row{display:grid;grid-template-columns:22px 1fr auto;gap:10px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)}
+.ks-row input{width:20px;height:20px;accent-color:var(--text)}
+.ks-row .mid{display:flex;flex-direction:column;min-width:0}
+.ks-row .mid b{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 </style>
 </head>
 <body>
@@ -2246,6 +2251,7 @@ function vGoals(){
 
 // thin line icons for the redesigned More page
 const LI = {
+  doc: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/>',
   card: '<path d="M3 7h18v10H3z"/><path d="M3 11h18"/>',
   rate: '<path d="M7 7h11l-3-3M17 17H6l3 3"/>',
   limit: '<path d="M5 12h14"/><path d="M5 6h9M5 18h5"/><circle cx="17" cy="6" r="2"/><circle cx="13" cy="18" r="2"/>',
@@ -2276,6 +2282,7 @@ function vMore2(){
       it("debts", "debt", "Қарыздар", openD || "")])}
     ${group(tri("Автоматты", "Автоматически", "Automatic"), [
       it("applepay", "phone", "Apple Pay", S.settings.applePay && S.settings.applePay.token ? "✓" : ""),
+      it("kaspi", "doc", tri("Kaspi выписка", "Выписка Kaspi", "Kaspi statement"), ""),
       it("remind", "bell", "Еске салу", lsGet("qalta-demo-push") === "1" ? pad(+(lsGet("qalta-demo-push-hour") || 20)) + ":00" : "")])}
     ${group(tri("Қосымша", "Ещё", "More"), [
       it("cats", "tag", "Санаттар", S.settings.cats.filter(c => c.type === "exp").length),
@@ -2285,7 +2292,7 @@ function vMore2(){
 }
 function vMore(){
   if (UI2 && !ui.sub) return vMore2();
-  if (ui.sub) return ({accounts: vAccounts, budgets: vBudgets, recurring: vRecurring, debts: vDebts, cats: vCats, settings: vSettings, applepay: vApplePay, remind: vRemind, tips: vTips, rates: vRates, splits: vSplits}[ui.sub] || (() => ""))();
+  if (ui.sub) return ({accounts: vAccounts, budgets: vBudgets, recurring: vRecurring, debts: vDebts, cats: vCats, settings: vSettings, applepay: vApplePay, kaspi: vKaspi, remind: vRemind, tips: vTips, rates: vRates, splits: vSplits}[ui.sub] || (() => ""))();
   const it = (sub, ic, t, s) => `<button class="row" data-act="goSub" data-sub="${sub}"><span class="ico">${ic}</span><span class="mid"><span class="t" style="display:block">${t}</span><span class="s" style="display:block">${s}</span></span><span class="chev">${I.right}</span></button>`;
   const openD = S.settings.debts.filter(d => !d.closed).length;
   return `<div class="stack"><section class="card menu list">
@@ -2353,6 +2360,109 @@ function vRates(){
     <section class="card">${rows}</section>
     <p class="small muted" style="margin:0">Шығын мен кіріс жазылған күнгі бағаммен сақталады, сондықтан өткен айлардың талдауы бағам өзгерсе де өзгермейді. Шот қалдығы мен жинақ бүгінгі бағаммен көрсетіледі.</p>
   </div>`;
+}
+
+/* ---------- Kaspi statement (PDF) → missed operations ----------
+   The person downloads a statement in the Kaspi app and picks the PDF here. Each row
+   ("27.11.26  - 1 400,00 ₸  Покупки  IP NANGO") becomes an operation; rows already in Қалта
+   (same amount, same or next day — e.g. recorded by Apple Pay) are skipped, and ids are
+   deterministic, so importing the same statement twice adds nothing. */
+const PDFJS_BASE = "../vendor/pdfjs/";
+let kaspiRows = null;
+function vKaspi(){
+  return `<div class="stack">${backBar(tri("Kaspi выписка", "Выписка Kaspi", "Kaspi statement"))}
+    <section class="card section">
+      <p style="margin:0">${tri("Бірнеше күн енгізбей қалсаңыз, Kaspi-дің выпискасын осында салыңыз: жоқ операцияларды өзі тауып, қосады. Apple Pay бұрын жазғандары қайталанбайды.", "Пропустили несколько дней? Загрузите выписку Kaspi: недостающие операции найдутся и добавятся сами. То, что уже записал Apple Pay, не повторится.", "Missed a few days? Load a Kaspi statement: missing operations are found and added. Anything Apple Pay already logged is not repeated.")}</p>
+      <ol class="small" style="margin:0;padding-left:20px;display:flex;flex-direction:column;gap:4px">
+        <li>${tri("Kaspi.kz → Kaspi Gold картасын ашыңыз → <b>Выписка</b>.", "Kaspi.kz → откройте Kaspi Gold → <b>Выписка</b>.", "Kaspi.kz → open Kaspi Gold → <b>Statement</b>.")}</li>
+        <li>${tri("Кезеңді таңдаңыз (мысалы, соңғы апта), PDF-ті <b>Файлдарға сақтаңыз</b>.", "Выберите период (например, последняя неделя) и <b>сохраните PDF в Файлы</b>.", "Pick a period (e.g. last week) and <b>save the PDF to Files</b>.")}</li>
+        <li>${tri("Төмендегі батырманы басып, сол PDF-ті таңдаңыз.", "Нажмите кнопку ниже и выберите этот PDF.", "Tap the button below and choose that PDF.")}</li>
+      </ol>
+      <label class="btn primary block" style="position:relative">📄 ${tri("PDF таңдау", "Выбрать PDF", "Choose PDF")}<input type="file" id="ks-file" accept="application/pdf,.pdf" style="position:absolute;inset:0;opacity:0;width:100%"></label>
+      <div class="small muted" id="ks-msg"></div>
+    </section></div>`;
+}
+document.addEventListener("change", e => { if (e.target && e.target.id === "ks-file" && e.target.files[0]) readKaspi(e.target.files[0]); });
+async function pdfLines(file){
+  const pdfjs = await import(new URL(PDFJS_BASE + "pdf.min.mjs", location.href).href);
+  pdfjs.GlobalWorkerOptions.workerSrc = new URL(PDFJS_BASE + "pdf.worker.min.mjs", location.href).href;
+  const doc = await pdfjs.getDocument({data: new Uint8Array(await file.arrayBuffer())}).promise, out = [];
+  for (let n = 1; n <= doc.numPages; n++) {
+    const items = (await (await doc.getPage(n)).getTextContent()).items.filter(i => i.str && i.str.trim());
+    const rows = [];
+    for (const i of items) { const y = i.transform[5], x = i.transform[4]; let r = rows.find(r => Math.abs(r.y - y) < 3); if (!r) rows.push(r = {y, parts: []}); r.parts.push({x, s: i.str}); }
+    rows.sort((a, b) => b.y - a.y).forEach(r => out.push(r.parts.sort((a, b) => a.x - b.x).map(p => p.s).join(" ").replace(/\s+/g, " ").trim()));
+  }
+  return out;
+}
+const KS_OP = [[/^(покупк\S*|сатып\s+ал\S*|purchases?)\s*/i, "buy"], [/^(перевод\S*|аударым\S*|transfers?)\s*/i, "tr"], [/^(пополнени\S*|толықтыру\S*|replenish\S*|top-?ups?)\s*/i, "top"], [/^(сняти\S*|ақша\s+алу|withdraw\S*)\s*/i, "cash"], [/^(разное|әртүрлі|others?)\s*/i, "other"]];
+function parseKaspi(lines){
+  const re = /^(\d{2})\.(\d{2})\.(\d{2}|\d{4})\s+([+\-−–])\s*([\d\s  ]+(?:[.,]\d{1,2})?)\s*(?:₸|KZT|тг)\s*(.*)$/i, rows = [];
+  for (const l of lines) {
+    const m = l.match(re);
+    if (!m) { const last = rows[rows.length - 1]; if (last && l.length < 60 && !/₸|выписк|остаток|баланс|страниц|бет\b|page/i.test(l) && !/^\d{2}\.\d{2}\./.test(l)) last.d = (last.d + " " + l).trim(); else if (/^\d{2}\.\d{2}\.\d{2}/.test(l) && /₸/.test(l)) rows.push(null); continue; }
+    const y = m[3].length === 2 ? "20" + m[3] : m[3], a = parseAmt(m[5].replace(/[\s  ]/g, ""));
+    let rest = m[6].trim(), op = "other";
+    for (const [r, k] of KS_OP) if (r.test(rest)) { op = k; rest = rest.replace(r, ""); break; }
+    if (a > 0) rows.push({date: `${y}-${m[2]}-${m[1]}`, sign: m[4] === "+" ? 1 : -1, a, op, d: rest.trim()});
+  }
+  return {rows: rows.filter(Boolean), odd: rows.filter(r => !r).length};
+}
+function ksHash(s){ let h = 5381; for (const c of s) h = (h * 33 + c.charCodeAt(0)) >>> 0; return h.toString(36); }
+const ownAcc = name => { const n = (name || "").toLowerCase(); return n && S.settings.accounts.find(a => { const x = a.name.toLowerCase(); return x.length > 2 && (n.includes(x) || x.includes(n)); }); };
+const cashAcc = () => S.settings.accounts.find(a => a.id === "cash" || /қолма|налич|cash/i.test(a.name));
+function planKaspi(rows, accId){
+  const have = new Set(allTx().map(t => t.id)), used = new Set(), seen = {};
+  const near = (d1, d2) => Math.abs(new Date(d1) - new Date(d2)) <= 864e5 * 1.5;
+  const incCat = (S.settings.cats.find(c => c.type === "inc" && c.id === "other_in") || S.settings.cats.find(c => c.type === "inc") || {}).id;
+  return rows.map(r => {
+    const base = `${r.date}|${r.sign}|${Math.round(r.a * 100)}|${r.d.toLowerCase()}`, n = seen[base] = (seen[base] || 0) + 1;
+    const id = "ks-" + ksHash(accId + "|" + base + "|" + n);
+    let tx, on = true, why = "";
+    if (r.sign < 0 && r.op === "cash" && cashAcc() && cashAcc().id !== accId) tx = {t: "tr", acc: accId, to: cashAcc().id};
+    else if (r.sign < 0 && r.op === "tr" && ownAcc(r.d) && ownAcc(r.d).id !== accId) tx = {t: "tr", acc: accId, to: ownAcc(r.d).id};
+    else if (r.sign > 0 && (r.op === "top" || r.op === "tr") && ownAcc(r.d) && ownAcc(r.d).id !== accId) tx = {t: "tr", acc: ownAcc(r.d).id, to: accId};
+    else if (r.sign > 0) { tx = {t: "inc", acc: accId, c: incCat}; if (r.op === "top") { on = false; why = tri("толықтыру — өз шотыңыздан болса, белгілемеңіз", "пополнение — если со своего счёта, не отмечайте", "top-up — leave off if from your own account"); } }
+    else { const g = guessCat2(r.d); tx = {t: "exp", acc: accId, c: g.c}; if (!g.sure) tx.ask = 1; }
+    Object.assign(tx, {id, a: r.a, date: r.date, n: r.d});
+    let dup = have.has(id);
+    if (!dup) { const m = allTx().find(t => !used.has(t.id) && t.t === tx.t && Math.abs(t.a - r.a) < 1 && near(t.date, r.date)); if (m) { used.add(m.id); dup = true; } }
+    return {r, tx, on: on && !dup, dup, why};
+  });
+}
+async function readKaspi(file){
+  const msg = $("#ks-msg"); if (msg) msg.textContent = tri("Оқып жатырмын…", "Читаю…", "Reading…");
+  let parsed;
+  try { parsed = parseKaspi(await pdfLines(file)); }
+  catch (e) { if (msg) msg.textContent = tri("PDF ашылмады: ", "Не удалось открыть PDF: ", "Couldn't open the PDF: ") + (e && e.message || e); return; }
+  if (!parsed.rows.length) { if (msg) msg.textContent = tri("Бұл файлдан операция таппадым. Kaspi-дің выпискасы екеніне көз жеткізіңіз.", "В файле не нашлось операций. Убедитесь, что это выписка Kaspi.", "No operations found. Make sure it's a Kaspi statement."); return; }
+  const kasp = S.settings.accounts.find(a => /kaspi|каспи/i.test(a.name) && !/депозит|deposit/i.test(a.name));
+  kaspiRows = {rows: parsed.rows, acc: (kasp || {}).id || defAcc()};
+  if (msg) msg.textContent = "";
+  openKaspiReview();
+}
+function openKaspiReview(){
+  const st = kaspiRows, plan = planKaspi(st.rows, st.acc);
+  const fresh = plan.filter(p => !p.dup), dups = plan.length - fresh.length;
+  const from = st.rows.map(r => r.date).sort()[0], to = st.rows.map(r => r.date).sort().slice(-1)[0];
+  const byDay = {}; for (const p of fresh) (byDay[p.tx.date] = byDay[p.tx.date] || []).push(p);
+  const label = p => p.tx.t === "tr" ? `↔ ${esc((acc(p.tx.to) || {}).name || "")}` : `${esc((cat(p.tx.c) || {}).icon || "")} ${esc((cat(p.tx.c) || {}).name || "")}${p.tx.ask ? " ?" : ""}`;
+  const rowsHTML = Object.keys(byDay).sort().reverse().map(d => `<div class="flabel">${esc(d)}</div>${byDay[d].map(p => `<label class="ks-row"><input type="checkbox" data-ks="${plan.indexOf(p)}" ${p.on ? "checked" : ""}><span class="mid"><b>${esc(p.tx.n || "—")}</b><span class="small muted">${label(p)}${p.why ? " · " + esc(p.why) : ""}</span></span><b class="num ${p.tx.t === "inc" ? "pos" : ""}">${p.tx.t === "inc" ? "+" : p.tx.t === "tr" ? "" : "−"}${fmt(p.tx.a)}</b></label>`).join("")}`).join("");
+  openSheet(tri("Kaspi выписка", "Выписка Kaspi", "Kaspi statement"), `
+    <div class="note"><span class="ico">📄</span><div class="mid"><b>${esc(from)} — ${esc(to)}</b><div class="small muted">${tri(`${st.rows.length} операция табылды · ${fresh.length} жаңа · ${dups} бұрыннан бар (өткізілді)`, `Найдено ${st.rows.length} · новых ${fresh.length} · уже есть ${dups} (пропущены)`, `${st.rows.length} found · ${fresh.length} new · ${dups} already here (skipped)`)}</div></div></div>
+    <div class="field"><label for="ks-acc">${tri("Қай шоттың выпискасы", "Чья это выписка", "Statement of account")}</label><select class="inp" id="ks-acc">${accOptions(st.acc)}</select></div>
+    ${fresh.length ? `<div>${rowsHTML}</div><p class="small muted" style="margin:0">${tri("«?» — санаты белгісіз: қосқан соң басты бетте сұраймын.", "«?» — категория неизвестна: спрошу на главном экране.", "“?” — unknown category: I'll ask on the home screen.")}</p>
+    <button class="btn primary block" id="ks-add"></button>` : `<div class="empty">${tri("Жаңа операция жоқ — бәрі Қалтада бар ✓", "Новых операций нет — всё уже в Қалта ✓", "Nothing new — everything is already in Қалта ✓")}</div>`}`, b => {
+    const btn = $("#ks-add", b);
+    const count = () => { if (btn) { const n = $$("[data-ks]:checked", b).length; btn.textContent = n ? tri(`${n} операцияны қосу`, `Добавить ${n}`, `Add ${n}`) : tri("Ештеңе таңдалмады", "Ничего не выбрано", "Nothing selected"); btn.disabled = !n; } };
+    count(); $$("[data-ks]", b).forEach(x => x.addEventListener("change", count));
+    $("#ks-acc", b).onchange = e => { kaspiRows.acc = e.target.value; openKaspiReview(); };
+    if (btn) btn.onclick = () => {
+      const pick = $$("[data-ks]:checked", b).map(x => plan[+x.dataset.ks].tx);
+      for (const tx of pick) { const k = mkey(tx.date); S.months[k] = (S.months[k] || []).concat([tx]); persistMonth(k); }
+      bump(); closeSheet(); render(); toast(tri(`Kaspi: ${pick.length} операция қосылды`, `Kaspi: добавлено ${pick.length}`, `Kaspi: ${pick.length} added`));
+    };
+  });
 }
 function vApplePay(){
   const ap = S.settings.applePay || {};

@@ -19,6 +19,7 @@ script = "<script>\n(function(){" + script
 
 # separate storage: every "qalta-..." localStorage key gets a "qalta-demo-" prefix
 script = script.replace('"qalta-', '"qalta-demo-')
+script = script.replace('const PDFJS_BASE = "vendor/pdfjs/";', 'const PDFJS_BASE = "../vendor/pdfjs/";')
 # no server, no service worker
 head = rep(head, '<script src="config.js"></script>\n<script src="vendor/supabase.js"></script>', '<script>window.QALTA_CONFIG = {};</script>')
 script = rep(script, 'if ("serviceWorker" in navigator', 'if (false && "serviceWorker" in navigator')
