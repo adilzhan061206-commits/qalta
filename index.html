@@ -2381,9 +2381,12 @@ function vKaspi(){
       </ol>
       <label class="btn primary block" style="position:relative">📄 ${tri("PDF таңдау", "Выбрать PDF", "Choose PDF")}<input type="file" id="ks-file" accept="application/pdf,.pdf" style="position:absolute;inset:0;opacity:0;width:100%"></label>
       <div class="small muted" id="ks-msg"></div>
-    </section></div>`;
+    </section>
+    ${(() => { const n = allTx().filter(t => String(t.id).startsWith("ks-")).length; return n ? `<section class="card section"><div class="flabel">${tri("Выпискадан қосылғандар", "Добавлено из выписки", "Added from statements")}: ${n}</div><p class="small muted" style="margin:0">${tri("Бірдеңе қате қосылса, бәрін өшіріп, выписканы қайта салыңыз.", "Если что-то добавилось не так, удалите всё и загрузите выписку заново.", "If something went wrong, remove them all and load the statement again.")}</p><button class="btn danger block" id="ks-wipe">${tri(`Выпискадан қосылған ${n} операцияны өшіру`, `Удалить ${n} операций из выписки`, `Remove ${n} statement operations`)}</button></section>` : ""; })()}
+  </div>`;
 }
 document.addEventListener("change", e => { if (e.target && e.target.id === "ks-file" && e.target.files[0]) readKaspi(e.target.files[0]); });
+document.addEventListener("click", e => { const w = e.target.closest && e.target.closest("#ks-wipe"); if (w) armDelete(w, () => removeKaspi(() => true), tri("Иә, бәрін өшіру", "Да, удалить всё", "Yes, remove all")); });
 async function pdfLines(file){
   const pdfjs = await import(new URL(PDFJS_BASE + "pdf.min.mjs", location.href).href);
   pdfjs.GlobalWorkerOptions.workerSrc = new URL(PDFJS_BASE + "pdf.worker.min.mjs", location.href).href;
@@ -2407,7 +2410,26 @@ function parseKaspi(lines){
     for (const [r, k] of KS_OP) if (r.test(rest)) { op = k; rest = rest.replace(r, ""); break; }
     if (a > 0) rows.push({date: `${y}-${m[2]}-${m[1]}`, sign: m[4] === "+" ? 1 : -1, a, op, d: rest.trim()});
   }
-  return {rows: rows.filter(Boolean), odd: rows.filter(r => !r).length};
+  let bal = null;
+  for (const l of lines) { const m = l.match(/(доступно|остаток|баланс|қолжетімді|қалдық|available|balance)[^\d+\-−]{0,40}?(?:\d{2}\.\d{2}\.\d{2,4})?[^\d+\-−]{0,10}([+\-−]?\s*[\d\s\u00a0\u202f]+[.,]\d{2})\s*(?:₸|KZT|тг)/i); if (m) { const v = parseAmt(m[2].replace(/[\s\u00a0\u202f]/g, "").replace("−", "-")); if (isFinite(v)) { bal = v; if (/доступно|қолжетімді|available/i.test(m[1])) break; } } }
+  return {rows: rows.filter(Boolean), odd: rows.filter(r => !r).length, bal};
+}
+function removeKaspi(fn){
+  let n = 0;
+  for (const k of Object.keys(S.months)) { const before = S.months[k].length; S.months[k] = S.months[k].filter(t => !(String(t.id).startsWith("ks-") && fn(t))); if (S.months[k].length !== before) { n += before - S.months[k].length; persistMonth(k); } }
+  bump(); render(); toast(tri(`${n} операция өшірілді`, `Удалено ${n}`, `${n} removed`));
+}
+// the statement says how much is really on the card: offer to make Қалта agree
+function offerKaspiFix(st){
+  const a = acc(st.acc); if (!a) return;
+  const d = st.bal - balances()[st.acc];
+  openSheet(tri("Қалдықты теңестіру", "Выровнять остаток", "Match the balance"), `
+    <p style="margin:0">${tri(`Kaspi бойынша ${esc(st.end)} күні картада <b>${fmt(st.bal)}</b>, ал Қалтада <b>${fmt(balances()[st.acc])}</b>. Айырма ${fmtS(d)} — бұл енгізілмеген кіріс/толықтыру немесе бұрынғы қате жазбалар.`, `По Kaspi на ${esc(st.end)} на карте <b>${fmt(st.bal)}</b>, а в Қалта <b>${fmt(balances()[st.acc])}</b>. Разница ${fmtS(d)} — это незаписанные поступления или старые ошибки.`, `Kaspi says <b>${fmt(st.bal)}</b> on ${esc(st.end)}, Қалта shows <b>${fmt(balances()[st.acc])}</b>. The ${fmtS(d)} gap is unrecorded income/top-ups or old mistakes.`)}</p>
+    <p class="small muted" style="margin:0">${tri("Теңестірсеңіз, «" + esc(a.name) + "» шотының бастапқы қалдығы түзетіледі: операциялар мен талдау өзгермейді, тек қалдық Kaspi-мен бірдей болады.", "Если выровнять, поправится начальный остаток счёта «" + esc(a.name) + "»: операции и аналитика не меняются, остаток станет как в Kaspi.", "Matching adjusts the starting balance of “" + esc(a.name) + "”: operations and analysis stay, the balance becomes Kaspi's.")}</p>
+    <button class="btn primary block" id="ks-fix">${tri("Kaspi-мен теңестіру", "Выровнять с Kaspi", "Match Kaspi")}</button>
+    <button class="btn ghost block" data-act="closeSheet">${tri("Қажет емес", "Не нужно", "No thanks")}</button>`, b => {
+    $("#ks-fix", b).onclick = () => { a.initial = Math.round((+a.initial + st.bal - balances()[st.acc]) * 100) / 100; commitSettings(); closeSheet(); toast(tri("Қалдық Kaspi-мен бірдей ✓", "Остаток как в Kaspi ✓", "Balance matches Kaspi ✓")); };
+  });
 }
 function ksHash(s){ let h = 5381; for (const c of s) h = (h * 33 + c.charCodeAt(0)) >>> 0; return h.toString(36); }
 const ownAcc = name => { const n = (name || "").toLowerCase(); return n && S.settings.accounts.find(a => { const x = a.name.toLowerCase(); return x.length > 2 && (n.includes(x) || x.includes(n)); }); };
@@ -2415,6 +2437,8 @@ const cashAcc = () => S.settings.accounts.find(a => a.id === "cash" || /қолм
 function planKaspi(rows, accId){
   const have = new Set(allTx().map(t => t.id)), used = new Set(), seen = {};
   const near = (d1, d2) => Math.abs(new Date(d1) - new Date(d2)) <= 864e5 * 1.5;
+  const mine = allTx().filter(t => !String(t.id).startsWith("ks-") && (t.acc === accId || t.to === accId || !t.acc));
+  const busy = new Set(mine.filter(t => !t.ap && t.acc === accId).map(t => t.date));
   const incCat = (S.settings.cats.find(c => c.type === "inc" && c.id === "other_in") || S.settings.cats.find(c => c.type === "inc") || {}).id;
   return rows.map(r => {
     const base = `${r.date}|${r.sign}|${Math.round(r.a * 100)}|${r.d.toLowerCase()}`, n = seen[base] = (seen[base] || 0) + 1;
@@ -2427,7 +2451,9 @@ function planKaspi(rows, accId){
     else { const g = guessCat2(r.d); tx = {t: "exp", acc: accId, c: g.c}; if (!g.sure) tx.ask = 1; }
     Object.assign(tx, {id, a: r.a, date: r.date, n: r.d});
     let dup = have.has(id);
-    if (!dup) { const m = allTx().find(t => !used.has(t.id) && t.t === tx.t && Math.abs(t.a - r.a) < 1 && near(t.date, r.date)); if (m) { used.add(m.id); dup = true; } }
+    if (!dup) { const m = mine.find(t => !used.has(t.id) && Math.abs((t.ga ?? t.a) - r.a) < 1 && near(t.date, r.date)); if (m) { used.add(m.id); dup = true; } }
+    // a day the person already filled in by hand: the statement only fills days with nothing written
+    if (!dup && on && busy.has(r.date)) { on = false; why = tri("бұл күні өз жазбаларыңыз бар", "в этот день есть ваши записи", "you have entries that day"); }
     return {r, tx, on: on && !dup, dup, why};
   });
 }
@@ -2438,7 +2464,7 @@ async function readKaspi(file){
   catch (e) { if (msg) msg.textContent = tri("PDF ашылмады: ", "Не удалось открыть PDF: ", "Couldn't open the PDF: ") + (e && e.message || e); return; }
   if (!parsed.rows.length) { if (msg) msg.textContent = tri("Бұл файлдан операция таппадым. Kaspi-дің выпискасы екеніне көз жеткізіңіз.", "В файле не нашлось операций. Убедитесь, что это выписка Kaspi.", "No operations found. Make sure it's a Kaspi statement."); return; }
   const kasp = S.settings.accounts.find(a => /kaspi|каспи/i.test(a.name) && !/депозит|deposit/i.test(a.name));
-  kaspiRows = {rows: parsed.rows, acc: (kasp || {}).id || defAcc()};
+  kaspiRows = {rows: parsed.rows, acc: (kasp || {}).id || defAcc(), bal: parsed.bal, end: parsed.rows.map(r => r.date).sort().slice(-1)[0]};
   if (msg) msg.textContent = "";
   openKaspiReview();
 }
@@ -2452,16 +2478,21 @@ function openKaspiReview(){
   openSheet(tri("Kaspi выписка", "Выписка Kaspi", "Kaspi statement"), `
     <div class="note"><span class="ico">📄</span><div class="mid"><b>${esc(from)} — ${esc(to)}</b><div class="small muted">${tri(`${st.rows.length} операция табылды · ${fresh.length} жаңа · ${dups} бұрыннан бар (өткізілді)`, `Найдено ${st.rows.length} · новых ${fresh.length} · уже есть ${dups} (пропущены)`, `${st.rows.length} found · ${fresh.length} new · ${dups} already here (skipped)`)}</div></div></div>
     <div class="field"><label for="ks-acc">${tri("Қай шоттың выпискасы", "Чья это выписка", "Statement of account")}</label><select class="inp" id="ks-acc">${accOptions(st.acc)}</select></div>
+    <div class="note" id="ks-bal" ${st.bal == null ? "hidden" : ""}></div>
     ${fresh.length ? `<div>${rowsHTML}</div><p class="small muted" style="margin:0">${tri("«?» — санаты белгісіз: қосқан соң басты бетте сұраймын.", "«?» — категория неизвестна: спрошу на главном экране.", "“?” — unknown category: I'll ask on the home screen.")}</p>
     <button class="btn primary block" id="ks-add"></button>` : `<div class="empty">${tri("Жаңа операция жоқ — бәрі Қалтада бар ✓", "Новых операций нет — всё уже в Қалта ✓", "Nothing new — everything is already in Қалта ✓")}</div>`}`, b => {
     const btn = $("#ks-add", b);
-    const count = () => { if (btn) { const n = $$("[data-ks]:checked", b).length; btn.textContent = n ? tri(`${n} операцияны қосу`, `Добавить ${n}`, `Add ${n}`) : tri("Ештеңе таңдалмады", "Ничего не выбрано", "Nothing selected"); btn.disabled = !n; } };
+    const balEl = $("#ks-bal", b);
+    const after = () => balances()[st.acc] + $$("[data-ks]:checked", b).reduce((s2, x) => { const tx = plan[+x.dataset.ks].tx; return s2 + (tx.t === "inc" || (tx.t === "tr" && tx.to === st.acc) ? tx.a : -tx.a); }, 0);
+    const showBal = () => { if (!balEl || st.bal == null) return; const a = after(), d = st.bal - a; balEl.innerHTML = `<span class="ico">${Math.abs(d) < 1 ? "✅" : "⚖️"}</span><div class="mid"><b>${tri("Kaspi-де", "В Kaspi", "In Kaspi")}: ${fmt(st.bal)}</b><div class="small muted">${tri("Қосқаннан кейін Қалтада", "В Қалта после добавления", "In Қалта after adding")}: ${fmt(a)}${Math.abs(d) < 1 ? " ✓" : ` · ${tri("айырма", "разница", "diff")} ${fmtS(d)}`}</div></div>`; };
+    const count = () => { showBal(); if (btn) { const n = $$("[data-ks]:checked", b).length; btn.textContent = n ? tri(`${n} операцияны қосу`, `Добавить ${n}`, `Add ${n}`) : tri("Ештеңе таңдалмады", "Ничего не выбрано", "Nothing selected"); btn.disabled = !n; } };
     count(); $$("[data-ks]", b).forEach(x => x.addEventListener("change", count));
     $("#ks-acc", b).onchange = e => { kaspiRows.acc = e.target.value; openKaspiReview(); };
     if (btn) btn.onclick = () => {
-      const pick = $$("[data-ks]:checked", b).map(x => plan[+x.dataset.ks].tx);
+      const batch = Date.now().toString(36), pick = $$("[data-ks]:checked", b).map(x => ({...plan[+x.dataset.ks].tx, kb: batch}));
       for (const tx of pick) { const k = mkey(tx.date); S.months[k] = (S.months[k] || []).concat([tx]); persistMonth(k); }
-      bump(); closeSheet(); render(); toast(tri(`Kaspi: ${pick.length} операция қосылды`, `Kaspi: добавлено ${pick.length}`, `Kaspi: ${pick.length} added`));
+      bump(); closeSheet(); render(); toast(tri(`Kaspi: ${pick.length} операция қосылды`, `Kaspi: добавлено ${pick.length}`, `Kaspi: ${pick.length} added`), {label: tri("Болдырмау", "Отменить", "Undo"), fn: () => removeKaspi(t => t.kb === batch)});
+      if (st.bal != null && Math.abs(st.bal - balances()[st.acc]) >= 1) setTimeout(() => offerKaspiFix(st), 400);
     };
   });
 }
